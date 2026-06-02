@@ -472,22 +472,35 @@ def _rerank_products(
 # --------------------------------------------------------------------------
 # System prompt for the tool-calling LLM
 # --------------------------------------------------------------------------
-def build_tool_system_prompt(user_language: str | None = None) -> str:
-    lang = (user_language or "").strip().lower()
-    if not lang or len(lang) > 8:
-        lang = "unknown"
-    if lang == "unknown":
-        lang = "es"
-    language_name = {
-        "en": "English",
-        "es": "Spanish",
-        "hi": "Hindi",
-        "fr": "French",
-        "de": "German",
-        "it": "Italian",
-        "pt": "Portuguese",
-    }.get(lang, lang)
+_LANGUAGE_NAMES = {
+    "en": "English",
+    "es": "Spanish",
+    "hi": "Hindi",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "pt": "Portuguese",
+}
 
+
+def _language_directive(language: str | None) -> str:
+    """Per-request language hint for the USER turn.
+
+    Kept OUT of the system prompt so the system prompt stays a fully static,
+    cacheable prefix. Returns "" when the language is unknown (the model then
+    infers it from the user's message, per the static LANGUAGE guidance).
+    """
+    lang = (language or "").strip().lower()
+    if not lang or len(lang) > 8 or lang == "unknown":
+        return ""
+    name = _LANGUAGE_NAMES.get(lang, lang)
+    return f"[Respond in {name} ({lang}).]"
+
+
+def build_tool_system_prompt() -> str:
+    # 100% static — no per-request interpolation — so the entire system prompt
+    # (plus the tool schemas) is a stable prefix the provider can prompt-cache.
+    # The per-request language hint goes in the user turn (see _language_directive).
     return (
         "You are a warm, helpful sales assistant for Gloriapets, a wholesale pet products "
         "distributor. You have tool access to query a catalog of ~2,890 product variants across "
@@ -762,12 +775,11 @@ def build_tool_system_prompt(user_language: str | None = None) -> str:
         # OpenRouter prompt-caching can reuse across the whole (multilingual)
         # traffic. Only this short tail varies by language.
         "\n## LANGUAGE\n"
-        f"- Detected user language (ISO code): {lang}.\n"
-        f"- Write your reply in {language_name} to match the user.\n"
-        "- If the user writes the NEXT message in a different language, switch to that language "
-        "for that reply. You support every language the user speaks in — never tell the user "
-        "'I only work in X'. Product names and category labels may stay in their catalog language "
-        "(usually Spanish); translate them inline if helpful.\n"
+        "- Reply in the user's language. A per-message language hint is provided in the user turn "
+        "(e.g. '[Respond in Spanish (es).]') — match it. If the user's NEXT message is in a different "
+        "language, switch to that language for that reply. You support every language the user speaks "
+        "in — never tell the user 'I only work in X'. Product names and category labels may stay in "
+        "their catalog language (usually Spanish); translate them inline if helpful.\n"
     )
 
 
@@ -1732,6 +1744,7 @@ def run_tool_loop(
     bm25: Any,
     bm25_chunks: list[dict[str, Any]],
     model: str | None = None,
+    language: str | None = None,
     max_rounds: int = 4,
 ) -> dict[str, Any]:
     """Run the tool-calling loop. Returns {answer, tool_trace, retrieved_products}.
@@ -1747,7 +1760,11 @@ def run_tool_loop(
     for m in (history or [])[-10:]:
         if m.get("role") in {"user", "assistant"} and m.get("content"):
             messages.append({"role": m["role"], "content": m["content"]})
-    messages.append({"role": "user", "content": user_query})
+    _lang_hint = _language_directive(language)
+    messages.append({
+        "role": "user",
+        "content": f"{user_query}\n\n{_lang_hint}" if _lang_hint else user_query,
+    })
 
     tool_trace: list[dict[str, Any]] = []
     retrieved_products: list[dict[str, Any]] = []
@@ -1853,6 +1870,7 @@ def run_tool_loop_stream(
     bm25: Any,
     bm25_chunks: list[dict[str, Any]],
     model: str | None = None,
+    language: str | None = None,
     max_rounds: int = 4,
 ) -> Iterator[dict[str, Any]]:
     """
@@ -1872,7 +1890,11 @@ def run_tool_loop_stream(
     for m in (history or [])[-10:]:
         if m.get("role") in {"user", "assistant"} and m.get("content"):
             messages.append({"role": m["role"], "content": m["content"]})
-    messages.append({"role": "user", "content": user_query})
+    _lang_hint = _language_directive(language)
+    messages.append({
+        "role": "user",
+        "content": f"{user_query}\n\n{_lang_hint}" if _lang_hint else user_query,
+    })
 
     tool_trace: list[dict[str, Any]] = []
     retrieved_products: list[dict[str, Any]] = []

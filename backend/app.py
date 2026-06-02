@@ -2164,7 +2164,8 @@ def chat_tools(req: ChatRequest) -> ChatResponse:
         result = run_tool_loop(
             user_query=query,
             history=req.history,
-            system_prompt=build_tool_system_prompt(language),
+            system_prompt=build_tool_system_prompt(),
+            language=language,
             qdrant=client,
             collection=collection,
             embedder=embedder,
@@ -2414,7 +2415,8 @@ def chat_tools_stream(req: ChatRequest):
             for evt in run_tool_loop_stream(
                 user_query=query,
                 history=req.history,
-                system_prompt=build_tool_system_prompt(language),
+                system_prompt=build_tool_system_prompt(),
+                language=language,
                 qdrant=client,
                 collection=collection,
                 embedder=embedder,
